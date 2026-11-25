@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from mayab_news.nlp.dedup import fold_spanish_text, tokenize_content_words
+from mayab_news.nlp.stemmer import normalize_synonym, snowball_spanish_stem
 from mayab_news.nlp.sensitivity import (
     DEFAULT_RULES_PATH,
     extract_first_sentence,
@@ -152,8 +153,15 @@ def _build_sublinear_vector_from_tokens(
     counts: Counter[str] = Counter()
     for tok in tokens:
         counts[tok] += 1.0
-        if include_stems and len(tok) >= 6:
-            counts[f"stem:{tok[:5]}"] += 0.65
+        if include_stems:
+            canon = normalize_synonym(tok)
+            if canon != tok:
+                counts[canon] += 0.90
+            if len(tok) >= 5 or canon != tok:
+                stem = snowball_spanish_stem(canon)
+                if len(stem) >= 3:
+                    counts[f"stem:{stem}"] += 0.65
+
     for i in range(len(tokens) - 1):
         counts[f"{tokens[i]}_{tokens[i + 1]}"] += bigram_weight
 
@@ -221,7 +229,10 @@ def merge_feature_weights(
     """Actualiza el centroide léxico de un evento al incorporar un nuevo artículo."""
     merged: dict[str, float] = dict(existing_weights)
     for term, weight in new_weights.items():
-        merged[term] = round(merged.get(term, 0.0) * 0.85 + weight * 0.5, 4)
+        if term in merged:
+            merged[term] = round(0.85 * merged[term] + 0.5 * weight, 4)
+        else:
+            merged[term] = round(weight * 0.5, 4)
 
     top_items = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))[:max_terms]
     return dict(top_items)
@@ -345,7 +356,28 @@ def _cosine_similarity_with_idf(
     norm_b = math.sqrt(sum((w * idf(t)) ** 2 for t, w in vec_b.items()))
     if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
-    return dot / (norm_a * norm_b)
+    cos_sim = dot / (norm_a * norm_b)
+
+    k1 = 1.5
+    b = 0.75
+    avg_dl = 18.0
+    dl_a = sum(vec_a.values())
+    dl_b = sum(vec_b.values())
+
+    bm25_raw = 0.0
+    for t in common_terms:
+        tf_b = vec_b[t]
+        idf_t = idf(t)
+        bm25_t = idf_t * ((tf_b * (k1 + 1.0)) / (tf_b + k1 * (1.0 - b + b * (dl_b / avg_dl)))) * vec_a[t]
+        bm25_raw += bm25_t
+
+    sum_a = sum((idf(t) * ((w * (k1 + 1.0)) / (w + k1 * (1.0 - b + b * (dl_a / avg_dl)))) * w) for t, w in vec_a.items())
+    sum_b = sum((idf(t) * ((w * (k1 + 1.0)) / (w + k1 * (1.0 - b + b * (dl_b / avg_dl)))) * w) for t, w in vec_b.items())
+    max_bm25 = math.sqrt(sum_a * sum_b) if sum_a > 0 and sum_b > 0 else 0.0
+    bm25_norm = (bm25_raw / max_bm25) if max_bm25 > 0 else 0.0
+
+    blended = 0.80 * cos_sim + 0.20 * bm25_norm if max_bm25 > 0 else cos_sim
+    return min(1.0, max(cos_sim, blended))
 
 
 def _subject_municipalities_from_entities(
@@ -363,6 +395,18 @@ def _subject_municipalities_from_entities(
         m for m in muns if re.search(rf"\b{re.escape(m[4:])}\b", subject_folded) is not None
     }
     return filtered
+
+
+def _entity_specificity_weight(ent: str, total_entities_in_side: int) -> float:
+    if ent.startswith(("num:", "prop:")):
+        return 1.8
+    if ent.startswith("acr:"):
+        return 1.5
+    if ent == "mun:merida":
+        return 0.45 if total_entities_in_side > 1 else 1.0
+    if ent.startswith("mun:"):
+        return 1.2
+    return 1.0
 
 
 def _entity_overlap_score(
@@ -390,8 +434,14 @@ def _entity_overlap_score(
     if muns_a and muns_b and not (muns_a & muns_b):
         return 0.05
 
-    smaller = min(len(set_a), len(set_b))
-    return len(shared) / smaller
+    shared_weight = sum(_entity_specificity_weight(e, min(len(set_a), len(set_b))) for e in shared)
+    denom = min(
+        sum(_entity_specificity_weight(e, len(set_a)) for e in set_a),
+        sum(_entity_specificity_weight(e, len(set_b)) for e in set_b),
+    )
+    weighted_overlap = (shared_weight / denom) if denom > 0 else 0.0
+    uniform_overlap = len(shared) / min(len(set_a), len(set_b))
+    return min(1.0, max(uniform_overlap, weighted_overlap))
 
 
 def is_within_time_window(

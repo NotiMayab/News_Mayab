@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from mayab_news.nlp.dedup import fold_spanish_text
+from mayab_news.nlp.stemmer import snowball_spanish_stem
 
 DEFAULT_RULES_PATH = Path(__file__).resolve().parents[3] / "config" / "rules.yaml"
 
@@ -129,8 +130,18 @@ def load_rules_config(rules_path: Path = DEFAULT_RULES_PATH) -> dict[str, Any]:
 
 
 def _keyword_matches_folded(folded_text: str, folded_kw: str) -> bool:
-    pattern = rf"\b{re.escape(folded_kw)}\b"
-    return re.search(pattern, folded_text) is not None
+    if re.search(rf"\b{re.escape(folded_kw)}\b", folded_text) is not None:
+        return True
+    kw_tokens = re.findall(r"[a-z0-9]+", folded_kw)
+    if kw_tokens and all(len(t) >= 5 for t in kw_tokens):
+        kw_stems = tuple(snowball_spanish_stem(t) for t in kw_tokens)
+        text_tokens = re.findall(r"[a-z0-9]+", folded_text)
+        text_stems = [snowball_spanish_stem(t) for t in text_tokens]
+        if len(kw_stems) <= len(text_stems):
+            for i in range(len(text_stems) - len(kw_stems) + 1):
+                if tuple(text_stems[i : i + len(kw_stems)]) == kw_stems:
+                    return True
+    return False
 
 
 def classify_topic_category(

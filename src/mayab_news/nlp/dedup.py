@@ -1,10 +1,17 @@
-"""Deduplicación exacta y casi-exacta mediante Shingling de palabras (k=3), Jaccard y SimHash 64-bit."""
+"""Deduplicación exacta y casi-exacta mediante Shingling de palabras (k=3), Jaccard, Containment, SimHash 64-bit y Stemming en español."""
 
 from __future__ import annotations
 
 import hashlib
 import re
 import unicodedata
+
+from mayab_news.nlp.stemmer import (
+    SPANISH_JOURNALISTIC_SYNONYMS,
+    normalize_synonym,
+    snowball_spanish_stem,
+    stem_tokens,
+)
 
 SPANISH_STOPWORDS = frozenset(
     {
@@ -65,6 +72,30 @@ def jaccard_similarity(shingles_a: set[str], shingles_b: set[str]) -> float:
     return intersection_size / union_size
 
 
+def containment_similarity(shingles_a: set[str], shingles_b: set[str]) -> float:
+    """Calcula la similitud de Containment entre dos conjuntos de shingles: |A & B| / min(|A|, |B|)."""
+    if not shingles_a or not shingles_b:
+        return 0.0
+    intersection_size = len(shingles_a & shingles_b)
+    if intersection_size == 0:
+        return 0.0
+    min_size = min(len(shingles_a), len(shingles_b))
+    if min_size == 0:
+        return 0.0
+    return intersection_size / min_size
+
+
+def build_stemmed_word_shingles(text: str, k: int = 2) -> set[str]:
+    """Construye k-shingles de palabras lematizadas/stemmizadas."""
+    tokens = tokenize_content_words(text, remove_stopwords=True)
+    stemmed = stem_tokens(tokens)
+    if not stemmed:
+        return set()
+    if len(stemmed) < k:
+        return {" ".join(stemmed)}
+    return {" ".join(stemmed[i : i + k]) for i in range(len(stemmed) - k + 1)}
+
+
 def _hash64(token: str) -> int:
     digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
     return int.from_bytes(digest, byteorder="big", signed=False)
@@ -106,19 +137,32 @@ def is_near_duplicate(
     jaccard_threshold: float = DEFAULT_NEAR_DUPLICATE_JACCARD_THRESHOLD,
     max_hamming_bits: int = DEFAULT_SIMHASH_MAX_HAMMING_DISTANCE,
 ) -> tuple[bool, float, int]:
-    """Determina si dos artículos son republicaciones casi-exactas del mismo cable.
-
-    Devuelve (es_duplicado, jaccard_score, hamming_distance).
-    """
+    """Determina si dos artículos son republicaciones casi-exactas del mismo cable utilizando Jaccard, Containment, SimHash y Stemming."""
     shingles_a = build_word_shingles(text_a, k=3)
     shingles_b = build_word_shingles(text_b, k=3)
-    j_score = jaccard_similarity(shingles_a, shingles_b)
+    j_k3 = jaccard_similarity(shingles_a, shingles_b)
+
+    cont_k3 = (
+        containment_similarity(shingles_a, shingles_b)
+        if min(len(shingles_a), len(shingles_b)) >= 6
+        else 0.0
+    )
+
+    stem_a = build_stemmed_word_shingles(text_a, k=2)
+    stem_b = build_stemmed_word_shingles(text_b, k=2)
+    j_stem_k2 = jaccard_similarity(stem_a, stem_b)
+
+    effective_j = max(
+        j_k3,
+        round(0.92 * j_stem_k2, 4),
+        round(0.92 * cont_k3, 4),
+    )
 
     sim_a = compute_simhash_hex(text_a, k=3)
     sim_b = compute_simhash_hex(text_b, k=3)
     h_dist = simhash_hamming_distance(sim_a, sim_b)
 
-    duplicate = (j_score >= jaccard_threshold) or (
-        h_dist <= max_hamming_bits and j_score >= 0.65
+    duplicate = (effective_j >= jaccard_threshold) or (
+        h_dist <= max_hamming_bits and effective_j >= 0.65
     )
-    return duplicate, j_score, h_dist
+    return duplicate, effective_j, h_dist
