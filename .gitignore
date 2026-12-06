@@ -12,6 +12,7 @@ state.sqlite-journal
 *.sqlite-shm
 *.age
 *.key
+ai_triange_setup.md
 
 # 2. Entornos virtuales y artefactos de Python
 __pycache__/
