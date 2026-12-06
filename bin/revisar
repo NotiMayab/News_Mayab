@@ -39,6 +39,7 @@ from mayab_news.editorial.review import (  # noqa: E402
 )
 from mayab_news.editorial.triage_rules import DEFAULT_GUIDELINES_PATH, TriageRulesEngine  # noqa: E402
 from mayab_news.nlp.categories import VALID_CATEGORIES  # noqa: E402
+from mayab_news.nlp.semantic import get_latest_event_discrepancy  # noqa: E402
 
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
@@ -107,6 +108,11 @@ def _print_event_detail(conn, detail) -> None:
             )
             print(
                 f"  Componentes:     coseno_titulo={ct:.3f}, coseno_cuerpo={cb:.3f}, solape_entidades={eo:.3f}"
+                + (
+                    f", coseno_semantico={float(comp['coseno_semantico']):.3f}"
+                    if "coseno_semantico" in comp
+                    else ""
+                )
             )
         else:
             print("  Sin traza previa registrada (ingerido antes de Migración 003).")
@@ -131,6 +137,33 @@ def _print_event_detail(conn, detail) -> None:
                 print(f"    * {_safe_terminal_text(s.get('code'))}: '{_safe_terminal_text(s.get('evidence'))}' ({_safe_terminal_text(s.get('note'))})")
         if triage.get("justification"):
             print(f"  Justificación: {_safe_terminal_text(triage['justification'])}")
+
+    # Panel de Índice Transparente de Discrepancias Semánticas (ADR-014, consultivo)
+    sem_disc = get_latest_event_discrepancy(conn, item.event_id)
+    if sem_disc:
+        print("-" * 88)
+        print("ÍNDICE DE DISCREPANCIAS SEMÁNTICAS (ADR-014 — CONSULTIVO, NO ALTERA ESTADO):")
+        print(
+            f"  Nivel: {sem_disc['discrepancy_level']} ({sem_disc['status']}) | "
+            f"Max contradicción NLI: {sem_disc['max_contradiction_score']:.3f} | "
+            f"Divergencia enfoque: {sem_disc['focus_divergence']:.3f} | "
+            f"Pares: {sem_disc['pairs_evaluated']}"
+        )
+        if sem_disc.get("numeric_mismatch_flag") and sem_disc.get("numeric_diffs"):
+            print("  Choques numéricos detectados:")
+            for nd in sem_disc["numeric_diffs"]:
+                print(
+                    f"    * [{_safe_terminal_text(nd.get('source_a'))}] {nd.get('numbers_a')} "
+                    f"vs [{_safe_terminal_text(nd.get('source_b'))}] {nd.get('numbers_b')}"
+                )
+        tp = sem_disc.get("top_pair") or {}
+        if tp:
+            print(
+                f"  Par de mayor discrepancia (contra={tp.get('contradiction', 0.0):.3f}, "
+                f"entail={tp.get('entailment', 0.0):.3f}, cos={tp.get('cosine_similarity')}):"
+            )
+            print(f"    A [{_safe_terminal_text(tp.get('source_a'))}]: {_safe_terminal_text(tp.get('title_a'))}")
+            print(f"    B [{_safe_terminal_text(tp.get('source_b'))}]: {_safe_terminal_text(tp.get('title_b'))}")
 
     if detail.corrections:
         print("-" * 88)

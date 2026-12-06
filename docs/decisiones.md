@@ -108,4 +108,21 @@
   * Los eventos sensibles con mayor riesgo son atendidos primero en la cola gracias al ordenamiento por prioridad sugerida de riesgo (`P1` a `P5`).
   * Si el servicio local de Ollama se detiene o falla, el pipeline y la CLI continúan operando normalmente en modo manual sin bloqueos.
 
+## ADR-014: Refuerzo Semántico de Agrupación (`grey_zone`) e Índice Transparente de Discrepancias con Transformers ONNX en CPU
+* **Contexto:** Tras ADR-011, el agrupador determinista conserva artículos en zona gris (`grey_zone`, `[0.24, 0.42)`) cuando distintos medios cubren un mismo hecho con vocabulario diferente, y los eventos con $\ge 2$ orígenes independientes carecen de una señal automatizada que alerte al editor humano sobre posibles contradicciones factuales o divergencias de enfoque entre fuentes. Dado que el pipeline corre de forma desatendida cada hora en GitHub Actions (`ubuntu-latest`, límite 10 min, $0 USD/mes), cualquier componente de NLP neuronal debe correr en CPU, sin PyTorch ni APIs de pago.
+* **Opciones:**
+  1. Sustituir `SimHash/TF-IDF` por PyTorch + `transformers` completo o llamadas a LLMs en la nube generando un puntaje único opaco de discrepancia.
+  2. Arquitectura híbrida, consultiva y degradable sobre **ONNX Runtime en CPU** (extra opcional `[semantic]` + `actions/cache` en CI): (a) Bi-encoder ligero de embeddings multilingües cuantizado para desempate controlado en `grey_zone` y cálculo de divergencia de enfoque; (b) Cross-encoder NLI multilingüe cuantizado ejecutado únicamente intra-evento sobre eventos con $\ge 2$ orígenes independientes para medir `entailment / neutral / contradiction`; y (c) detector determinista de choques numéricos entre fuentes.
+* **Decisión:** Opción 2:
+  * **Principio consultivo (ADR-003 / ADR-013):** El índice de discrepancias vive en una tabla aislada (`event_semantic_discrepancies`, Migración `007`) y **nunca** altera automáticamente `review_status`, `verification_state` ni `is_sensitive`; únicamente presenta evidencia auditable en `./bin/revisar`.
+  * **Separación de modelos por tarea:** Embeddings (bi-encoder) para similitud semántica/enfoque y rescate en `grey_zone` (manteniendo intacta la guardia de municipio distinto); NLI (cross-encoder) para detectar contradicciones reales en lugar de confundir distancia coseno con contradicción.
+  * **Transparencia (cero caja negra):** Se persisten componentes separados (`max_contradiction_score`, `focus_divergence`, `numeric_mismatch_flag`, `numeric_diffs_json` y `top_pair_json` con los artículos involucrados) e `input_hash` para no recalcular eventos sin cambios.
+  * **Control de tamaño de `state.sqlite` y fallback:** No se persisten vectores densos históricos en la base cifrada; si el extra `[semantic]` no está instalado o falla la carga de modelos, el pipeline degrada limpiamente al motor determinista puro.
+* **Consecuencias:**
+  * Costo $0 USD/mes y actualización autónoma en CI horario con caché de modelos ONNX en GitHub Actions.
+  * Mejor cobertura en `grey_zone` con trazabilidad explícita en `articles.match_diagnostics_json`.
+  * Alerta temprana y explicable de contradicciones y choques numéricos entre orígenes independientes directamente en `./bin/revisar`.
+  * Las pruebas unitarias base permanecen rápidas y 100% deterministas mediante adaptadores inyectables (sin descargas de red en tests).
+
+
 

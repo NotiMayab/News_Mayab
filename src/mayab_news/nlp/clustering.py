@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from mayab_news.nlp.dedup import fold_spanish_text, tokenize_content_words
 from mayab_news.nlp.stemmer import normalize_synonym, snowball_spanish_stem
@@ -50,6 +50,7 @@ class GroupingImprovementsConfig:
     scoped_municipality_penalty: bool = True
     anchor_entity_boost: bool = True
     compare_against_existing_events: bool = True
+    semantic_grey_zone: bool = True
 
 
 def load_grouping_improvements_config(
@@ -75,6 +76,7 @@ def load_grouping_improvements_config(
         compare_against_existing_events=bool(
             imp.get("compare_against_existing_events", True)
         ),
+        semantic_grey_zone=bool(imp.get("semantic_grey_zone", True)),
     )
 
 
@@ -503,6 +505,9 @@ def match_article_to_event(
     scoped_municipality_penalty: bool = False,
     anchor_entity_boost: bool = False,
     min_high_specificity_anchors: int = 2,
+    semantic_scorer: Callable[[str, str], float | None] | None = None,
+    semantic_rescue_min_tfidf: float = 0.06,
+    semantic_rescue_cosine: float = 0.65,
 ) -> ClusterMatchResult:
     """Busca el mejor evento activo dentro de la ventana de 72h o indica crear uno nuevo."""
     compatible_candidates = [
@@ -751,6 +756,38 @@ def match_article_to_event(
             best_had_mun_mismatch = mun_mismatch
 
     if best_candidate is None or best_score < gray_zone_threshold:
+        # Rescate semántico controlado en zona gris (ADR-014):
+        # Nunca anula municipality_mismatch y siempre entra como grey_zone (revisión humana).
+        if (
+            best_candidate is not None
+            and not best_had_mun_mismatch
+            and semantic_scorer is not None
+            and article_title.strip()
+            and best_score >= semantic_rescue_min_tfidf
+        ):
+            sem_cos = semantic_scorer(article_title, best_candidate.canonical_headline)
+            if sem_cos is not None and sem_cos >= semantic_rescue_cosine:
+                ct, cb, eo = best_comp
+                new_conf = min(0.70, round(0.55 + 0.15 * sem_cos, 4))
+                combined_conf = round(min(best_candidate.clustering_confidence, new_conf), 4)
+                return ClusterMatchResult(
+                    matched_event_id=best_candidate.event_id,
+                    similarity_score=round(best_score, 4),
+                    in_gray_zone=True,
+                    updated_clustering_confidence=combined_conf,
+                    diagnostics=MatchDiagnostics(
+                        best_candidate_event_id=best_candidate.event_id,
+                        best_score=round(best_score, 3),
+                        components={
+                            "coseno_titulo": ct,
+                            "coseno_cuerpo": cb,
+                            "solape_entidades": eo,
+                            "coseno_semantico": round(sem_cos, 3),
+                        },
+                        rejected_reason="grey_zone",
+                    ),
+                )
+
         if outside_window_candidates:
             for cand in outside_window_candidates:
                 ow_score, ow_ct, ow_cb, ow_eo, _ = _compute_components_and_score(
@@ -819,6 +856,16 @@ def match_article_to_event(
         matched_reason = "none"
 
     ct, cb, eo = best_comp
+    components_out: dict[str, float] = {
+        "coseno_titulo": ct,
+        "coseno_cuerpo": cb,
+        "solape_entidades": eo,
+    }
+    if in_gray_zone and semantic_scorer is not None and article_title.strip():
+        sem_cos = semantic_scorer(article_title, best_candidate.canonical_headline)
+        if sem_cos is not None:
+            components_out["coseno_semantico"] = round(sem_cos, 3)
+
     combined_conf = round(min(best_candidate.clustering_confidence, new_conf), 4)
     return ClusterMatchResult(
         matched_event_id=best_candidate.event_id,
@@ -828,11 +875,7 @@ def match_article_to_event(
         diagnostics=MatchDiagnostics(
             best_candidate_event_id=best_candidate.event_id,
             best_score=round(best_score, 3),
-            components={
-                "coseno_titulo": ct,
-                "coseno_cuerpo": cb,
-                "solape_entidades": eo,
-            },
+            components=components_out,
             rejected_reason=matched_reason,
         ),
     )

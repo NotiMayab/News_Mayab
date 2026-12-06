@@ -34,6 +34,13 @@ from mayab_news.nlp.origins import (
     make_attribution_id,
     make_origin_id,
 )
+from mayab_news.nlp.semantic import (
+    SemanticRuntime,
+    get_shared_semantic_runtime,
+    load_semantic_config,
+    refresh_event_semantic_discrepancy,
+    score_headline_pair_cosine,
+)
 from mayab_news.nlp.sensitivity import (
     DEFAULT_RULES_PATH,
     evaluate_text_sensitivity_and_signals,
@@ -452,6 +459,14 @@ def ingest_normalized_article(
     candidates = _load_active_event_candidates(
         conn, compare_against_existing_events=grp_cfg.compare_against_existing_events
     )
+    sem_cfg = load_semantic_config(rules_path)
+    sem_runtime: SemanticRuntime | None = None
+    sem_scorer: Callable[[str, str], float | None] | None = None
+    if sem_cfg.enabled and grp_cfg.semantic_grey_zone:
+        sem_runtime = get_shared_semantic_runtime(sem_cfg)
+        if sem_runtime.has_embeddings:
+            sem_scorer = lambda a, b: score_headline_pair_cosine(a, b, runtime=sem_runtime)
+
     match_res = match_article_to_event(
         article_weights=art_weights,
         article_entities=assess.key_entities,
@@ -470,6 +485,9 @@ def ingest_normalized_article(
         scoped_municipality_penalty=grp_cfg.scoped_municipality_penalty,
         anchor_entity_boost=grp_cfg.anchor_entity_boost,
         min_high_specificity_anchors=grp_cfg.min_high_specificity_anchors,
+        semantic_scorer=sem_scorer,
+        semantic_rescue_min_tfidf=sem_cfg.below_threshold_rescue_min_tfidf,
+        semantic_rescue_cosine=sem_cfg.below_threshold_rescue_cosine,
     )
 
     article_id = f"art_{norm.url_hash[:16]}"
@@ -639,6 +657,20 @@ def ingest_normalized_article(
             improvements_override=improvements_override,
             force_pending_on_gray_zone_join=match_res.in_gray_zone,
         )
+
+    # Índice consultivo de discrepancias semánticas (ADR-014): fuera de la
+    # transacción crítica de ingesta y solo para eventos con >=2 orígenes.
+    if sem_cfg.enabled:
+        try:
+            with conn:
+                refresh_event_semantic_discrepancy(
+                    conn,
+                    event_id,
+                    rules_path=rules_path,
+                    runtime=sem_runtime,
+                )
+        except Exception:
+            pass
 
     return ArticleIngestionOutcome(
         article_id=article_id,

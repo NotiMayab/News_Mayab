@@ -24,6 +24,24 @@ grouping:
     scoped_municipality_penalty: true
     anchor_entity_boost: true
     compare_against_existing_events: true
+    semantic_grey_zone: true
+
+# Capa semántica consultiva en CPU con ONNX Runtime (ADR-014).
+# Nunca altera automáticamente review_status, verification_state ni is_sensitive.
+semantic:
+  enabled: true
+  embed_model: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+  nli_model: "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+  nli_onnx_filename: "onnx/model_quantized.onnx"
+  grey_zone_confirm_threshold: 0.72
+  below_threshold_rescue_min_tfidf: 0.06
+  below_threshold_rescue_cosine: 0.65
+  contradiction_moderate_threshold: 0.45
+  contradiction_high_threshold: 0.70
+  focus_divergence_moderate_threshold: 0.45
+  focus_divergence_high_threshold: 0.55
+  max_articles_per_event: 6
+  nli_max_length: 256
 
 # Expresiones compuestas inocuas que contienen palabras polisémicas ("muerto", "ejecutado", "fosa")
 # y se excluyen antes de evaluar las reglas de sensibilidad.
