@@ -1,39 +1,48 @@
 {
-  "generated_at_utc": "2026-11-10T00:56:55Z",
+  "generated_at_utc": "2026-12-06T06:52:20Z",
   "active_sources_count": 21,
-  "degraded_sources": [],
-  "pending_queue_total": 146,
+  "degraded_sources": [
+    {
+      "source_id": "mex_eluniversal",
+      "name": "El Universal",
+      "fetch_mode": "ci_and_local",
+      "consecutive_failures": 1,
+      "last_error_kind": "INVALID_XML_OR_XXE",
+      "last_checked_at_utc": "2026-12-06T06:40:57Z"
+    }
+  ],
+  "pending_queue_total": 159,
   "pending_by_priority": {
-    "P1": 100,
-    "P2": 46,
+    "P1": 89,
+    "P2": 70,
     "P3": 0,
     "P4": 0
   },
-  "oldest_pending_at_utc": "2025-08-23T09:30:00Z",
-  "last_human_action_at_utc": "2026-10-29T05:44:36Z",
-  "hours_since_last_human_action": 283.21,
+  "oldest_pending_at_utc": "2026-10-30T14:25:44Z",
+  "last_human_action_at_utc": "2026-11-10T01:00:10Z",
+  "hours_since_last_human_action": 629.87,
   "is_unattended_degraded_mode": true,
-  "published_events_count": 1098,
-  "total_media_mentions": 1156,
-  "total_independent_origins": 1155,
-  "echo_reduction_ratio": 0.0009,
+  "published_events_count": 1536,
+  "total_media_mentions": 1664,
+  "total_independent_origins": 1665,
+  "echo_reduction_ratio": 0.0,
   "events_by_verification_state": {
-    "CONFIRMED": 35,
-    "DISPUTED": 4,
-    "SINGLE_SOURCE": 1138,
-    "UNCONFIRMED_REPORT": 67
+    "CONFIRMED": 62,
+    "DISPUTED": 8,
+    "SINGLE_SOURCE": 1511,
+    "UNCONFIRMED_REPORT": 114
   },
   "events_by_topic": {
-    "ARTE_CULTURA_HUMANIDADES": 25,
-    "CIENCIA_TECNOLOGIA": 37,
-    "DERECHOS_HUMANOS_SOCIEDAD": 9,
-    "ECONOMIA_EMPLEO": 70,
-    "EDUCACION": 23,
-    "INFRAESTRUCTURA_TRANSPORTE": 20,
-    "MEDIO_AMBIENTE_CLIMA": 11,
-    "POLITICA_GOBIERNO": 888,
-    "SALUD_BIENESTAR": 28,
-    "SEGURIDAD_JUSTICIA": 133
+    "ARTE_CULTURA_HUMANIDADES": 44,
+    "CIENCIA_TECNOLOGIA": 62,
+    "DERECHOS_HUMANOS_SOCIEDAD": 16,
+    "ECONOMIA_EMPLEO": 90,
+    "EDUCACION": 32,
+    "INFRAESTRUCTURA_TRANSPORTE": 28,
+    "MEDIO_AMBIENTE_CLIMA": 17,
+    "POLITICA_GOBIERNO": 1178,
+    "SALUD_BIENESTAR": 41,
+    "SEGURIDAD_JUSTICIA": 187
   },
   "demoted_in_strict_mode": 0
 }
