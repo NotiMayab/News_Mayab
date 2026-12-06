@@ -23,6 +23,9 @@ jobs:
   ingest_and_publish:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      HF_HOME: ${{ runner.temp }}/mayab_semantic_cache/hf
+      FASTEMBED_CACHE_PATH: ${{ runner.temp }}/mayab_semantic_cache/fastembed
     steps:
       - name: Checkout rama principal
         uses: actions/checkout@v4
@@ -39,9 +42,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Instalar paquete local
+      - name: Cachear modelos ONNX semánticos (ADR-014)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mayab_semantic_cache
+          key: mayab-semantic-onnx-v1-${{ hashFiles('config/rules.yaml') }}
+          restore-keys: |
+            mayab-semantic-onnx-v1-
+
+      - name: Instalar paquete local con capa semántica ONNX
         run: |
-          pip install -e .
+          pip install -e ".[semantic]"
 
       - name: Recuperar y descifrar state.sqlite.age desde rama data-state
         env:
